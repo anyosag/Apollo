@@ -244,6 +244,28 @@ jobs:
             mingw-w64-ucrt-x86_64-zlib
             mingw-w64-ucrt-x86_64-ccache
 
+      # CMake 4.5 rejects Boost 1.89.0's Locale source_group(TREE) call ("... is not a prefix of
+      # file .../boost/locale.hpp"), so the configure step fails before any of Apollo is built.
+      # 4.4.5 is the version the last green builds used (2026-11-05). Remove this step once Boost
+      # or CMake is fixed. Its libraries are the same DLLs as 4.5's (libarchive-13, libcurl-4,
+      # libjsoncpp-27, libuv-1, ...), so it runs against the newer packages installed above.
+      - name: Pin CMake to 4.4.5
+        shell: msys2 {0}
+        run: |
+          set -eo pipefail
+          pkg=mingw-w64-ucrt-x86_64-cmake-4.4.5-1-any.pkg.tar.zst
+          curl -fsSL --retry 3 -o "$pkg" "https://repo.msys2.org/mingw/ucrt64/$pkg"
+          echo "e2167123418315f71ac864623b05ad03f1d084d1703f9d6796e262192f67bc84  $pkg" | sha256sum -c -
+          pacman -U --noconfirm "$pkg"
+          rm -f "$pkg"
+          # Captured first: with pipefail, piping it into a grep that stops early could fail on SIGPIPE
+          version=$(cmake --version)
+          echo "$version"
+          case "$version" in
+            "cmake version 4.4.5"*) ;;
+            *) echo "::error::CMake isn't 4.4.5"; exit 1 ;;
+          esac
+
       # Fork code that doesn't need the rest of Apollo: the clipboard bundle, trackpad frames, and the
       # pointer's, the microphone's and the camera's messages (shared with LuzLunar), a round trip through the real
       # Windows clipboard, and gestures on a real synthetic touchpad; the last two skip if the runner has no clipboard or touchpads.

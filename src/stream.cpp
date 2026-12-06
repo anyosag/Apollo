@@ -1355,6 +1355,11 @@ namespace stream {
             if (auto line = session->frame_loss.take_summary(now, 10s)) {
               BOOST_LOG(info) << "fork: frame loss for client ["sv << session->device_name << "] "sv << *line;
             }
+
+            // [fork] How long gamepad states took to reach the virtual pad, every 10 s while they arrive
+            if (auto line = input::fork_gamepad_summary(session->input, now)) {
+              BOOST_LOG(info) << "[fork] Gamepad input for client ["sv << session->device_name << "]: "sv << *line;
+            }
           }
 
           ++pos;

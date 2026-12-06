@@ -11,6 +11,8 @@
 
 namespace crypto {
   using asn1_string_t = util::safe_ptr<ASN1_STRING, ASN1_STRING_free>;
+  using asn1_time_t = util::safe_ptr<ASN1_TIME, ASN1_TIME_free>;  // [fork] OpenSSL 4
+  using x509_name_t = util::safe_ptr<X509_NAME, X509_NAME_free>;  // [fork] OpenSSL 4
 
   cert_chain_t::cert_chain_t():
       _certs {}, _cert_ctx { X509_STORE_CTX_new() } {
@@ -385,7 +387,8 @@ namespace crypto {
     const ASN1_BIT_STRING *asn1 = nullptr;
     X509_get0_signature(&asn1, nullptr, x.get());
 
-    return {(const char *) asn1->data, (std::size_t) asn1->length};
+    // [fork] Through the accessors: OpenSSL 4 makes ASN1_STRING opaque (they exist since 1.1)
+    return {(const char *) ASN1_STRING_get0_data(asn1), (std::size_t) ASN1_STRING_length(asn1)};
   }
 
   std::string rand(std::size_t bytes) {
@@ -443,8 +446,9 @@ namespace crypto {
     X509_gmtime_adj(X509_get_notBefore(x509.get()), 0);
     X509_gmtime_adj(X509_get_notAfter(x509.get()), 20 * year);
 #else
-    asn1_string_t not_before {ASN1_STRING_dup(X509_get0_notBefore(x509.get()))};
-    asn1_string_t not_after {ASN1_STRING_dup(X509_get0_notAfter(x509.get()))};
+    // [fork] Fresh times rather than copies of the certificate's: OpenSSL 4 has no ASN1_STRING_dup
+    asn1_time_t not_before {ASN1_TIME_new()};
+    asn1_time_t not_after {ASN1_TIME_new()};
 
     X509_gmtime_adj(not_before.get(), 0);
     X509_gmtime_adj(not_after.get(), 20 * year);
@@ -455,10 +459,13 @@ namespace crypto {
 
     X509_set_pubkey(x509.get(), pkey.get());
 
-    auto name = X509_get_subject_name(x509.get());
-    X509_NAME_add_entry_by_txt(name, "CN", MBSTRING_ASC, (const std::uint8_t *) cn.data(), cn.size(), -1, 0);
+    // [fork] A name of its own, set as subject and issuer: in OpenSSL 4 the certificate's subject
+    // name (X509_get_subject_name()) is const, so the CN can't be added to it in place
+    x509_name_t name {X509_NAME_new()};
+    X509_NAME_add_entry_by_txt(name.get(), "CN", MBSTRING_ASC, (const std::uint8_t *) cn.data(), cn.size(), -1, 0);
 
-    X509_set_issuer_name(x509.get(), name);
+    X509_set_subject_name(x509.get(), name.get());
+    X509_set_issuer_name(x509.get(), name.get());
     X509_sign(x509.get(), pkey.get(), EVP_sha256());
 
     return {pem(x509), pem(pkey)};
