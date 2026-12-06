@@ -10,7 +10,6 @@
 #include "crypto.h"
 
 namespace crypto {
-  using asn1_string_t = util::safe_ptr<ASN1_STRING, ASN1_STRING_free>;
   using asn1_time_t = util::safe_ptr<ASN1_TIME, ASN1_TIME_free>;  // [fork] OpenSSL 4
   using x509_name_t = util::safe_ptr<X509_NAME, X509_NAME_free>;  // [fork] OpenSSL 4
 

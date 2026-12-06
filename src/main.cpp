@@ -315,6 +315,14 @@ int main(int argc, char *argv[]) {
 #endif
 
   task_pool.start(1);
+  // [fork] The pool's one thread is where every client's input reaches the virtual pads, mouse and
+  // keyboard (input::passthrough_next_message()). It ran at normal priority while the stream's
+  // own threads run high or critical (stream.cpp, video.cpp), so on a busy PC input waited behind
+  // normal work; the gamepad latency log's "queued" time includes that wait. Its other tasks are
+  // short timers
+  task_pool.push([]() {
+    platf::adjust_thread_priority(platf::thread_priority_e::high);
+  });
 
   // Create signal handler after logging has been initialized
   auto shutdown_event = mail::man->event<bool>(mail::shutdown);

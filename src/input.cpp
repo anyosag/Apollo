@@ -1727,6 +1727,17 @@ namespace input {
   batch_result_e batch(PNV_INPUT_HEADER dest, PNV_INPUT_HEADER src) {
     // We can only batch if the packet types are the same
     if (dest->magic != src->magic) {
+      // [fork] Except that gamepad states and controller motion (gyro and accelerometer) packets
+      // may batch past each other: they set separate parts of the pad's state, so the pad ends
+      // the same either way. While a pad's sensors are on, its motion packets come between its
+      // states, and stopping at each one left a backed-up queue's stick states to reach the pad
+      // one by one
+      const auto dest_magic = util::endian::little(dest->magic);
+      const auto src_magic = util::endian::little(src->magic);
+      if ((dest_magic == MULTI_CONTROLLER_MAGIC_GEN5 && src_magic == SS_CONTROLLER_MOTION_MAGIC) ||
+          (dest_magic == SS_CONTROLLER_MOTION_MAGIC && src_magic == MULTI_CONTROLLER_MAGIC_GEN5)) {
+        return batch_result_e::not_batchable;
+      }
       return batch_result_e::terminate_batch;
     }
 

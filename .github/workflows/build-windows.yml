@@ -254,12 +254,16 @@ jobs:
         run: |
           set -eo pipefail
           pkg=mingw-w64-ucrt-x86_64-cmake-4.4.5-1-any.pkg.tar.zst
-          curl -fsSL --retry 3 -o "$pkg" "https://repo.msys2.org/mingw/ucrt64/$pkg"
+          curl -fsSL --retry 3 --retry-all-errors -o "$pkg" "https://repo.msys2.org/mingw/ucrt64/$pkg"
           echo "e2167123418315f71ac864623b05ad03f1d084d1703f9d6796e262192f67bc84  $pkg" | sha256sum -c -
           pacman -U --noconfirm "$pkg"
           rm -f "$pkg"
           # Captured first: with pipefail, piping it into a grep that stops early could fail on SIGPIPE
-          version=$(cmake --version)
+          if ! version=$(cmake --version 2>&1); then
+            echo "$version"
+            echo "::error::The pinned CMake 4.4.5 doesn't start: a library it links (see above) may have changed in MSYS2. Try dropping the pin if CMake has been fixed, or pin that library too"
+            exit 1
+          fi
           echo "$version"
           case "$version" in
             "cmake version 4.4.5"*) ;;
