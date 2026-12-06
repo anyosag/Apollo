@@ -24,6 +24,7 @@ extern "C" {
 #include "fork/client_cursor.h"  // [fork]
 #include "fork/display_group.h"  // [fork]
 #include "fork/fork_config.h"  // [fork]
+#include "fork/gamepad_latency.h"  // [fork]
 #include "fork/tablet_posture.h"  // [fork]
 #include "fork/touch_emulation.h"  // [fork]
 #include "fork/touch_keyboard.h"  // [fork]
@@ -178,6 +179,15 @@ namespace input {
     std::optional<std::chrono::steady_clock::time_point> last_key;  ///< The client's last key, for a keyboard hold made after it
   };
 
+  /// [fork] The gamepad latency log (fork/gamepad_latency.h): packets arrive on the control stream's
+  /// thread and reach the pad on the input thread, so the tracker has a lock
+  struct fork_gamepad_latency_t {
+    std::mutex lock;
+    gamepad_latency::tracker_t tracker;
+    std::chrono::steady_clock::time_point arrived;  ///< The message the input thread is on: when it was handed over
+    std::chrono::steady_clock::time_point taken;  ///< and when the input thread took it. Input thread only.
+  };
+
   struct input_t {
     enum shortkey_e {
       CTRL = 0x1,  ///< Control key
@@ -210,7 +220,13 @@ namespace input {
     safe::mail_raw_t::event_t<input::touch_port_t> touch_port_event;
     platf::feedback_queue_t feedback_queue;
 
-    std::list<std::vector<uint8_t>> input_queue;
+    /// [fork] Each message with when the control stream handed it over (the gamepad latency log)
+    struct queued_t {
+      std::vector<uint8_t> data;
+      std::chrono::steady_clock::time_point arrived;
+    };
+
+    std::list<queued_t> input_queue;  // [fork] queued_t
     std::mutex input_queue_lock;
 
     thread_pool_util::ThreadPool::task_id_t mouse_left_button_timeout;
@@ -230,6 +246,9 @@ namespace input {
 
     /// [fork] The client draws the pointer (enable_client_cursor()): its relative moves are added up
     std::shared_ptr<fork_tweaks::client_cursor::session_t> fork_cursor;
+
+    /// [fork] How long gamepad states take to reach the pad
+    fork_gamepad_latency_t fork_gamepad;
   };
 
   /**
@@ -1326,6 +1345,17 @@ namespace input {
     platf::gamepad_battery(platf_input, battery);
   }
 
+  /**
+   * @brief [fork] The virtual pad's update for the message the input thread is on returned: for the
+   * gamepad latency log (fork/gamepad_latency.h).
+   */
+  static void fork_gamepad_applied(std::shared_ptr<input_t> &input) {
+    auto done = std::chrono::steady_clock::now();
+    auto &latency = input->fork_gamepad;
+    std::lock_guard<std::mutex> lg(latency.lock);
+    latency.tracker.applied(latency.arrived, latency.taken, done);
+  }
+
   void passthrough(std::shared_ptr<input_t> &input, PNV_MULTI_CONTROLLER_PACKET packet) {
     if (!config::input.controller) {
       return;
@@ -1437,6 +1467,7 @@ namespace input {
     }
 
     platf::gamepad_update(platf_input, gamepad.id, gamepad_state);
+    fork_gamepad_applied(input);  // [fork]
 
     gamepad.gamepad_state = gamepad_state;
   }
@@ -1733,6 +1764,7 @@ namespace input {
     // 'entry' backs the 'payload' pointer, so they must remain in scope together
     std::vector<uint8_t> entry;
     PNV_INPUT_HEADER payload;
+    std::chrono::steady_clock::time_point arrived;  // [fork] the gamepad latency log
 
     // Lock the input queue while batching, but release it before sending
     // the input to the OS. This avoids potentially lengthy lock contention
@@ -1746,14 +1778,15 @@ namespace input {
       }
 
       // Pop off the first entry, which we will send
-      entry = input->input_queue.front();
+      entry = std::move(input->input_queue.front().data);  // [fork] queued_t
+      arrived = input->input_queue.front().arrived;  // [fork]
       payload = (PNV_INPUT_HEADER) entry.data();
       input->input_queue.pop_front();
 
       // Try to batch with remaining items on the queue
       auto i = input->input_queue.begin();
       while (i != input->input_queue.end()) {
-        auto batchable_entry = *i;
+        auto &batchable_entry = i->data;  // [fork] queued_t; batch() copies it before the erase below
         auto batchable_payload = (PNV_INPUT_HEADER) batchable_entry.data();
 
         auto batch_result = batch(payload, batchable_payload);
@@ -1769,6 +1802,10 @@ namespace input {
         }
       }
     }
+
+    // [fork] For fork_gamepad_applied(); only this thread reads them
+    input->fork_gamepad.arrived = arrived;
+    input->fork_gamepad.taken = std::chrono::steady_clock::now();
 
     // Print the final input packet
     input::print((void *) payload);
@@ -1836,6 +1873,8 @@ namespace input {
    * @param input_data The input message.
    */
   void passthrough(std::shared_ptr<input_t> &input, std::vector<std::uint8_t> &&input_data, const crypto::PERM& permission) {
+    auto arrived = std::chrono::steady_clock::now();  // [fork] the gamepad latency log
+
     // No input permissions at all
     if (!(permission & crypto::PERM::_all_inputs)) {
       return;
@@ -1908,11 +1947,25 @@ namespace input {
       }
     }
 
+    // [fork] A gamepad state for the gamepad latency log
+    if (util::endian::little(header.magic) == MULTI_CONTROLLER_MAGIC_GEN5) {
+      std::lock_guard<std::mutex> lg(input->fork_gamepad.lock);
+      input->fork_gamepad.tracker.arrived(arrived);
+    }
+
     {
       std::lock_guard<std::mutex> lg(input->input_queue_lock);
-      input->input_queue.push_back(std::move(input_data));
+      input->input_queue.push_back({std::move(input_data), arrived});  // [fork] with arrived
     }
     task_pool.push(passthrough_next_message, input);
+  }
+
+  std::optional<std::string> fork_gamepad_summary(std::shared_ptr<input_t> &input, std::chrono::steady_clock::time_point now) {
+    if (!input) {
+      return std::nullopt;
+    }
+    std::lock_guard<std::mutex> lg(input->fork_gamepad.lock);
+    return input->fork_gamepad.tracker.take_summary(now, 10s);
   }
 
   void reset(std::shared_ptr<input_t> &input) {

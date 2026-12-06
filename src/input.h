@@ -5,7 +5,10 @@
 #pragma once
 
 // standard includes
+#include <chrono>  // [fork]
 #include <functional>
+#include <optional>  // [fork]
+#include <string>  // [fork]
 
 // local includes
 #include "platform/common.h"
@@ -53,6 +56,15 @@ namespace input {
    * @param cursor The stream's side of it.
    */
   void enable_client_cursor(std::shared_ptr<input_t> &input, std::shared_ptr<fork_tweaks::client_cursor::session_t> cursor);
+
+  /**
+   * @brief [fork] How long the client's gamepad states took to reach the virtual pad since the last
+   * line (fork/gamepad_latency.h): a line once 10 s have passed and gamepad states arrived in them.
+   * @param input The client's input context.
+   * @param now The time now.
+   * @return The line, or nothing.
+   */
+  std::optional<std::string> fork_gamepad_summary(std::shared_ptr<input_t> &input, std::chrono::steady_clock::time_point now);
 
   struct touch_port_t: public platf::touch_port_t {
     int env_width, env_height;
