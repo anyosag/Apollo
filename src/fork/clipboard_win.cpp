@@ -634,20 +634,26 @@ namespace fork_tweaks::clipboard_win {
     return true;
   }
 
-  std::uint32_t write(const std::vector<clipbundle::item> &items, bool concealed, const std::vector<std::wstring> &files) {
+  std::uint32_t write(const std::vector<clipbundle::item> &items, bool concealed, const std::vector<std::wstring> &files, bool *nothing_writable) {
+    if (nothing_writable != nullptr) {
+      *nothing_writable = false;
+    }
     struct entry {
       UINT format;
       HGLOBAL memory;
     };
 
     std::vector<entry> entries;
-    auto add = [&entries](UINT format, const void *data, std::size_t size) {
+    bool out_of_memory = false;
+    auto add = [&entries, &out_of_memory](UINT format, const void *data, std::size_t size) {
       if (format == 0) {
         return;
       }
       HGLOBAL memory = make_global(data, size);
       if (memory != nullptr) {
         entries.push_back({format, memory});
+      } else {
+        out_of_memory = true;
       }
     };
     auto add_string = [&add](UINT format, const std::string &data) {
@@ -660,8 +666,8 @@ namespace fork_tweaks::clipboard_win {
     bool have_dib = false;
     for (const clipbundle::item &it : items) {
       // One item per type, since a repeated type would only replace the first, and images must be
-      // the format they claim to be
-      if (std::find(seen.begin(), seen.end(), it.type) != seen.end() || !clipbundle::data_matches_type(it.type, it.data)) {
+      // the format they claim to be. An empty item (a Mac copy of "") would only wipe the clipboard
+      if (it.data.empty() || std::find(seen.begin(), seen.end(), it.type) != seen.end() || !clipbundle::data_matches_type(it.type, it.data)) {
         continue;
       }
       seen.push_back(it.type);
@@ -692,6 +698,15 @@ namespace fork_tweaks::clipboard_win {
       std::string drop = drop_files(files);
       add(CF_HDROP, drop.data(), drop.size());
       add(registered("Preferred DropEffect"), &k_drop_effect_copy, sizeof(k_drop_effect_copy));
+    }
+
+    if (entries.empty() && !out_of_memory) {
+      // Everything was empty or rejected: the clipboard keeps what it has, and the caller can tell
+      // this from a clipboard that couldn't be written
+      if (nothing_writable != nullptr) {
+        *nothing_writable = true;
+      }
+      return 0;
     }
 
     if (concealed) {
