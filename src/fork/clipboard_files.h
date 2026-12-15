@@ -47,9 +47,14 @@ namespace fork_tweaks::clipboard_files {
 
   /**
    * @brief Once every file of a received copy has arrived: the paths and items to put on the clipboard.
+   * The copy is kept, so a files-done that is retried after the clipboard couldn't be written still
+   * finds it; commit() lets it go once the clipboard has it.
    * @return False when the copy is unknown, or still missing bytes.
    */
   bool finish(const std::string &transfer, std::vector<std::wstring> &paths, std::vector<clipbundle::item> &items);
+
+  /** The clipboard now holds a finished copy's files (`paths`): remembers them as the last copy received, and drops the copy */
+  void commit(const std::string &transfer, const std::vector<std::wstring> &paths);
 #endif
 
   /** GET type=file: up to k_file_chunk_bytes of a shared file, from offset */

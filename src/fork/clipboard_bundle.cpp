@@ -285,12 +285,22 @@ namespace fork_tweaks::clipboard {
   namespace {
     /// Writes the clipboard and replies with its state as a later GET will see it, so it isn't sent back
     void write_and_reply(const std::string &device, const std::vector<clipbundle::item> &items, bool concealed, const std::vector<std::wstring> &files,
-                         std::uint16_t flags, const reply_fn &reply) {
-      std::uint32_t sequence = clipboard_win::write(items, concealed, files);
+                         std::uint16_t flags, const reply_fn &reply, const std::function<void()> &written = {}) {
+      bool nothing_writable = false;
+      std::uint32_t sequence = clipboard_win::write(items, concealed, files, &nothing_writable);
       if (sequence == 0) {
+        if (nothing_writable) {
+          // The bundle was fine, but every item was empty or unusable: a retry can't help
+          BOOST_LOG(warning) << "clipboard: nothing in "sv << describe(items) << " from ["sv << device << "] can be put on the clipboard"sv;
+          reply(k_bad_bundle, {});
+          return;
+        }
         BOOST_LOG(warning) << "clipboard: couldn't write the clipboard for ["sv << device << ']';
         reply(k_server_error, {});
         return;
+      }
+      if (written) {
+        written();
       }
       BOOST_LOG(info) << "clipboard: received "sv << describe(items) << (files.empty() ? ""s : " and "s + std::to_string(files.size()) + " files or folders"s)
                       << " from ["sv << device << ']';
@@ -333,7 +343,10 @@ namespace fork_tweaks::clipboard {
           reply(k_conflict, {});
           return;
         }
-        write_and_reply(request.device, items, false, files, 0, reply);
+        // The copy is kept until the clipboard has it, so a retry after a 500 finds it
+        write_and_reply(request.device, items, false, files, 0, reply, [&request, &files]() {
+          clipboard_files::commit(request.transfer, files);
+        });
       });
       return;
     }

@@ -39,9 +39,11 @@ namespace fork_tweaks::clipboard_win {
    * Replaces the clipboard with the items, in their order, plus a bitmap copy of images for apps
    * that only paste bitmaps. With files (full paths), it also lists them as CF_HDROP with
    * "Preferred DropEffect" set to copy, so Explorer pastes copies. Returns the new sequence number,
-   * or 0 if the clipboard couldn't be written.
+   * or 0 if the clipboard couldn't be written. Items with no data are skipped, and when nothing
+   * is left to write, the clipboard is left as it is: it returns 0 with `*nothing_writable` set
+   * (when given), unlike a clipboard that couldn't be opened or set, which is worth retrying.
    */
-  std::uint32_t write(const std::vector<clipbundle::item> &items, bool concealed, const std::vector<std::wstring> &files = {});
+  std::uint32_t write(const std::vector<clipbundle::item> &items, bool concealed, const std::vector<std::wstring> &files = {}, bool *nothing_writable = nullptr);
 }  // namespace fork_tweaks::clipboard_win
 
 #endif

@@ -274,6 +274,16 @@ int main() {
   const clipbundle::item *first = find(repeated, "text/plain");
   CHECK(first != nullptr && first->data == "first");
 
+  // Empty items don't wipe the clipboard: they're skipped, and with nothing else the clipboard is kept
+  bool nothing = false;
+  CHECK(write({{"text/plain", ""}, {"text/plain", "kept"}}, false, {}, &nothing) != 0 && !nothing);
+  CHECK(write({{"text/plain", ""}}, false, {}, &nothing) == 0 && nothing);
+  CHECK(write({{"text/plain", ""}}, true, {}, &nothing) == 0 && nothing);
+  snapshot kept;
+  CHECK(read(kept));
+  const clipbundle::item *kept_text = find(kept, "text/plain");
+  CHECK(kept_text != nullptr && kept_text->data == "kept");
+
   // A bitmap-only copy (like Print Screen) arrives as PNG, opaque even though alpha is 0
   std::string dib(40 + 8, '\0');
   dib[0] = 40;

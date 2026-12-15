@@ -541,10 +541,24 @@ namespace fork_tweaks::clipboard_files {
       }
     }
     items = r.items;
+    if (paths.empty()) {
+      // Nothing can be put on the clipboard, now or on a retry
+      receiving.erase(it);
+      return false;
+    }
+    return true;
+  }
+
+  void commit(const std::string &transfer, const std::vector<std::wstring> &paths) {
+    std::lock_guard<std::mutex> lock(state_mutex);
     last_received = paths;
-    BOOST_LOG(info) << "clipboard: received ["sv << r.device << "]'s files into "sv << utf8(r.folder.wstring());
-    receiving.erase(it);
-    return !paths.empty();
+    auto it = std::find_if(receiving.begin(), receiving.end(), [&transfer](const auto &r) {
+      return r.first == transfer;
+    });
+    if (it != receiving.end()) {
+      BOOST_LOG(info) << "clipboard: received ["sv << it->second->device << "]'s files into "sv << utf8(it->second->folder.wstring());
+      receiving.erase(it);
+    }
   }
 
   void get_chunk(std::string device, std::string transfer, std::string index, std::string offset, reply_fn reply) {
